@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ShareFlow - P2P File Transfer</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <!-- PeerJS for WebRTC -->
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+
+    <style>
+        /* Shadcn UI CSS Variables - Zinc Theme */
+        :root {
+            --background: 0 0% 100%;
+            --foreground: 240 10% 3.9%;
+            --card: 0 0% 100%;
+            --card-foreground: 240 10% 3.9%;
+            --popover: 0 0% 100%;
+            --popover-foreground: 240 10% 3.9%;
+            --primary: 240 5.9% 10%;
+            --primary-foreground: 0 0% 98%;
+            --secondary: 240 4.8% 95.9%;
+            --secondary-foreground: 240 5.9% 10%;
+            --muted: 240 4.8% 95.9%;
+            --muted-foreground: 240 3.8% 46.1%;
+            --accent: 240 4.8% 95.9%;
+            --accent-foreground: 240 5.9% 10%;
+            --destructive: 0 84.2% 60.2%;
+            --destructive-foreground: 0 0% 98%;
+            --border: 240 5.9% 90%;
+            --input: 240 5.9% 90%;
+            --ring: 240 10% 3.9%;
+            --radius: 0.5rem;
+        }
+
+        .dark {
+            --background: 240 10% 3.9%;
+            --foreground: 0 0% 98%;
+            --card: 240 10% 3.9%;
+            --card-foreground: 0 0% 98%;
+            --popover: 240 10% 3.9%;
+            --popover-foreground: 0 0% 98%;
+            --primary: 0 0% 98%;
+            --primary-foreground: 240 5.9% 10%;
+            --secondary: 240 3.7% 15.9%;
+            --secondary-foreground: 0 0% 98%;
+            --muted: 240 3.7% 15.9%;
+            --muted-foreground: 240 5% 64.9%;
+            --accent: 240 3.7% 15.9%;
+            --accent-foreground: 0 0% 98%;
+            --destructive: 0 62.8% 30.6%;
+            --destructive-foreground: 0 0% 98%;
+            --border: 240 3.7% 15.9%;
+            --input: 240 3.7% 15.9%;
+            --ring: 240 4.9% 83.9%;
+        }
+
+        /* Radar Animation */
+        @keyframes radar-spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+        
+        .radar-sweep {
+            background: conic-gradient(from 0deg, transparent 70%, hsl(var(--primary) / 0.1) 100%);
+            animation: radar-spin 4s linear infinite;
+            border-radius: 50%;
+        }
+
+        @keyframes pulse-ring {
+            0% { transform: scale(0.8); opacity: 0.5; }
+            100% { transform: scale(2); opacity: 0; }
+        }
+
+        .ring-pulse::before, .ring-pulse::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: 50%;
+            border: 1px solid hsl(var(--primary) / 0.3);
+            animation: pulse-ring 3s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+        }
+        .ring-pulse::after { animation-delay: 1.5s; }
+
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: hsl(var(--border)); border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: hsl(var(--muted-foreground)); }
+    </style>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        border: "hsl(var(--border))",
+                        input: "hsl(var(--input))",
+                        ring: "hsl(var(--ring))",
+                        background: "hsl(var(--background))",
+                        foreground: "hsl(var(--foreground))",
+                        primary: {
+                            DEFAULT: "hsl(var(--primary))",
+                            foreground: "hsl(var(--primary-foreground))",
+                        },
+                        secondary: {
+                            DEFAULT: "hsl(var(--secondary))",
+                            foreground: "hsl(var(--secondary-foreground))",
+                        },
+                        destructive: {
+                            DEFAULT: "hsl(var(--destructive))",
+                            foreground: "hsl(var(--destructive-foreground))",
+                        },
+                        muted: {
+                            DEFAULT: "hsl(var(--muted))",
+                            foreground: "hsl(var(--muted-foreground))",
+                        },
+                        accent: {
+                            DEFAULT: "hsl(var(--accent))",
+                            foreground: "hsl(var(--accent-foreground))",
+                        },
+                        popover: {
+                            DEFAULT: "hsl(var(--popover))",
+                            foreground: "hsl(var(--popover-foreground))",
+                        },
+                        card: {
+                            DEFAULT: "hsl(var(--card))",
+                            foreground: "hsl(var(--card-foreground))",
+                        },
+                    },
+                    borderRadius: {
+                        lg: "var(--radius)",
+                        md: "calc(var(--radius) - 2px)",
+                        sm: "calc(var(--radius) - 4px)",
+                    },
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-background text-foreground min-h-screen flex flex-col font-sans antialiased overflow-hidden">
+
+    <!-- Header -->
+    <header class="border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+        <div class="container mx-auto px-4 h-14 flex items-center justify-between">
+            <div class="flex items-center gap-2 font-bold text-lg">
+                <i data-lucide="zap" class="w-5 h-5 text-primary fill-primary"></i>
+                ShareFlow
+            </div>
+            <div class="flex items-center gap-4">
+                <div class="text-sm text-muted-foreground flex items-center gap-2">
+                    <div class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></div>
+                    <span id="header-status">Initializing...</span>
+                </div>
+                <button id="theme-toggle" class="inline-flex items-center justify-center rounded-md w-9 h-9 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                    <i data-lucide="moon" class="w-4 h-4 dark:hidden"></i>
+                    <i data-lucide="sun" class="w-4 h-4 hidden dark:block"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex flex-col items-center justify-center p-6 relative">
+        
+        <!-- Background Decor -->
+        <div class="absolute inset-0 z-0 flex items-center justify-center pointer-events-none opacity-20 dark:opacity-10">
+            <div class="w-[800px] h-[800px] radar-sweep absolute"></div>
+            <div class="w-[300px] h-[300px] border border-border rounded-full absolute"></div>
+            <div class="w-[500px] h-[500px] border border-border rounded-full absolute"></div>
+            <div class="w-[700px] h-[700px] border border-border rounded-full absolute"></div>
+        </div>
+
+        <div class="z-10 w-full max-w-md flex flex-col items-center">
+            
+            <!-- Connection Setup Card -->
+            <div id="setup-card" class="w-full rounded-xl border border-border bg-card text-card-foreground shadow mb-8 transition-all duration-500">
+                <div class="flex flex-col space-y-1.5 p-6 pb-4">
+                    <h3 class="font-semibold leading-none tracking-tight">Connect Device</h3>
+                    <p class="text-sm text-muted-foreground">Share your code or enter a peer's code to link.</p>
+                </div>
+                <div class="p-6 pt-0 space-y-4">
+                    <div class="flex flex-col gap-2">
+                        <label class="text-sm font-medium leading-none">Your Share Code</label>
+                        <div class="flex items-center gap-2">
+                            <code id="my-code" class="flex-1 relative rounded bg-muted px-[0.3rem] py-[0.2rem] font-mono text-xl font-bold text-center tracking-widest text-primary border border-border h-12 flex items-center justify-center select-all cursor-pointer">
+                                ----
+                            </code>
+                            <button id="copy-btn" class="inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring border border-border bg-transparent hover:bg-accent hover:text-accent-foreground h-12 w-12">
+                                <i data-lucide="copy" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="relative">
+                        <div class="absolute inset-0 flex items-center"><span class="w-full border-t border-border"></span></div>
+                        <div class="relative flex justify-center text-xs uppercase"><span class="bg-card px-2 text-muted-foreground">Or connect to</span></div>
+                    </div>
+
+                    <div class="flex gap-2">
+                        <input id="peer-code-input" maxlength="4" placeholder="Enter 4-letter code" class="flex h-10 w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm uppercase tracking-widest ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground placeholder:tracking-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50">
+                        <button id="connect-btn" class="inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50 disabled:pointer-events-none bg-primary text-primary-foreground hover:bg-primary/90 h-10 px-4 py-2 w-24">
+                            Connect
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Connected Peer UI (Hidden initially) -->
+            <div id="connected-ui" class="hidden flex-col items-center w-full transition-all duration-500 opacity-0 transform scale-95">
+                
+                <div class="relative flex items-center justify-center mb-12 w-full h-64">
+                    <!-- Me -->
+                    <div class="absolute left-1/2 -translate-x-1/2 bottom-0 flex flex-col items-center z-10">
+                        <div class="w-16 h-16 rounded-full bg-secondary border-2 border-border flex items-center justify-center shadow-lg ring-pulse">
+                            <i data-lucide="laptop" class="w-8 h-8 text-foreground"></i>
+                        </div>
+                        <span class="mt-3 text-sm font-medium bg-background/80 backdrop-blur px-3 py-1 rounded-full border border-border shadow-sm">You</span>
+                    </div>
+
+                    <!-- Connection Line -->
+                    <div class="absolute w-1 h-32 bg-gradient-to-t from-border to-primary/50 top-1/2 -translate-y-1/2 rounded-full overflow-hidden">
+                        <div id="transfer-particle" class="w-full h-4 bg-primary absolute top-0 animate-ping hidden"></div>
+                    </div>
+
+                    <!-- Peer -->
+                    <div class="absolute left-1/2 -translate-x-1/2 top-0 flex flex-col items-center z-10 group">
+                        <button id="send-file-btn" class="w-20 h-20 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow-xl hover:scale-105 hover:shadow-primary/25 transition-all duration-300 focus:outline-none focus:ring-4 focus:ring-primary/20">
+                            <i data-lucide="smartphone" class="w-10 h-10"></i>
+                            <div class="absolute inset-0 rounded-full bg-black/10 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                <i data-lucide="plus" class="w-8 h-8 absolute"></i>
+                            </div>
+                        </button>
+                        <span class="mt-4 text-sm font-semibold bg-background px-4 py-1.5 rounded-full border border-border shadow-sm flex items-center gap-2">
+                            <span class="w-2 h-2 rounded-full bg-green-500"></span>
+                            Peer Connected
+                        </span>
+                        <p class="text-xs text-muted-foreground mt-2">Click to send file</p>
+                    </div>
+                </div>
+
+                <button id="disconnect-btn" class="inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring border border-border bg-transparent hover:bg-destructive hover:text-destructive-foreground h-9 px-4 py-2 mt-4">
+                    Disconnect
+                </button>
+            </div>
+
+        </div>
+
+        <input type="file" id="file-input" class="hidden" multiple>
+
+    </main>
+
+    <!-- Toasts Container -->
+    <div id="toast-container" class="fixed bottom-0 right-0 z-[100] flex max-h-screen w-full flex-col-reverse p-4 sm:bottom-0 sm:right-0 sm:top-auto sm:flex-col md:max-w-[420px] gap-2 pointer-events-none">
+        <!-- Toasts injected here -->
+    </div>
+
+    <!-- Scripts -->
+    <script>
+        // --- Initialization ---
+        lucide.createIcons();
+
+        // Theme Handling
+        const themeToggle = document.getElementById('theme-toggle');
+        const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+        if (isDark) document.documentElement.classList.add('dark');
+
+        themeToggle.addEventListener('click', () => {
+            document.documentElement.classList.toggle('dark');
+        });
+
+        // --- Utils & State ---
+        function generateCode() {
+            const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+            let result = '';
+            for (let i = 0; i < 4; i++) {
+                result += chars.charAt(Math.floor(Math.random() * chars.length));
+            }
+            return result;
+        }
+
+        const myCode = generateCode();
+        document.getElementById('my-code').innerText = myCode;
+        
+        let peer = null;
+        let connection = null;
+
+        const headerStatus = document.getElementById('header-status');
+        const setupCard = document.getElementById('setup-card');
+        const connectedUI = document.getElementById('connected-ui');
+        const fileInput = document.getElementById('file-input');
+        const particle = document.getElementById('transfer-particle');
+
+        // --- Toast System (Shadcn Style) ---
+        function showToast(title, description, type = 'default') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            
+            let bgClass = "bg-background border-border text-foreground";
+            if (type === 'success') bgClass = "bg-green-500/10 border-green-500/20 text-green-600 dark:text-green-400";
+            if (type === 'error') bgClass = "bg-destructive border-destructive text-destructive-foreground";
+
+            toast.className = `pointer-events-auto relative flex w-full items-center justify-between space-x-2 overflow-hidden rounded-md border p-4 pr-6 shadow-lg transition-all data-[swipe=cancel]:translate-x-0 data-[swipe=end]:translate-x-[var(--radix-toast-swipe-end-x)] data-[swipe=move]:translate-x-[var(--radix-toast-swipe-move-x)] data-[swipe=move]:transition-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[swipe=end]:animate-out data-[state=closed]:fade-out-80 data-[state=closed]:slide-out-to-right-full data-[state=open]:slide-in-from-top-full data-[state=open]:sm:slide-in-from-bottom-full ${bgClass}`;
+            
+            toast.innerHTML = `
+                <div class="grid gap-1">
+                    <div class="text-sm font-semibold">${title}</div>
+                    ${description ? `<div class="text-sm opacity-90">${description}</div>` : ''}
+                </div>
+                <button class="absolute right-1 top-1 rounded-md p-1 text-foreground/50 opacity-0 transition-opacity hover:text-foreground focus:opacity-100 focus:outline-none focus:ring-1 group-hover:opacity-100" onclick="this.parentElement.remove()">
+                    <i data-lucide="x" class="h-4 w-4"></i>
+                </button>
+            `;
+            container.appendChild(toast);
+            lucide.createIcons({ root: toast });
+
+            // Animate in
+            toast.dataset.state = 'open';
+            
+            setTimeout(() => {
+                toast.dataset.state = 'closed';
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateX(100%)';
+                setTimeout(() => toast.remove(), 300);
+            }, 4000);
+        }
+
+        // --- PeerJS Setup ---
+        // Using PeerJS public cloud server for simplicity
+        peer = new Peer('shareflow-' + myCode.toLowerCase());
+
+        peer.on('open', (id) => {
+            headerStatus.innerText = "Ready to connect";
+            headerStatus.previousElementSibling.className = "w-2 h-2 rounded-full bg-green-500";
+        });
+
+        peer.on('error', (err) => {
+            console.error(err);
+            if(err.type === 'peer-unavailable') {
+                showToast("Connection Failed", "Peer not found. Check the code.", "error");
+            } else {
+                showToast("Network Error", err.message, "error");
+            }
+            resetUI();
+        });
+
+        // Handle incoming connection
+        peer.on('connection', (conn) => {
+            if (connection) {
+                conn.close(); // Only allow one connection at a time
+                return;
+            }
+            connection = conn;
+            setupConnectionHandlers();
+            switchToConnectedUI();
+        });
+
+        // --- UI Interactions ---
+
+        // Copy Code
+        document.getElementById('copy-btn').addEventListener('click', () => {
+            navigator.clipboard.writeText(myCode);
+            showToast("Copied!", "Share code copied to clipboard.");
+        });
+
+        // Connect Button
+        document.getElementById('connect-btn').addEventListener('click', () => {
+            const targetCode = document.getElementById('peer-code-input').value.trim().toLowerCase();
+            if (targetCode.length !== 4) {
+                showToast("Invalid Code", "Please enter a 4-letter code.", "error");
+                return;
+            }
+            if (targetCode === myCode.toLowerCase()) {
+                showToast("Oops", "You cannot connect to yourself.", "error");
+                return;
+            }
+
+            headerStatus.innerText = "Connecting...";
+            headerStatus.previousElementSibling.className = "w-2 h-2 rounded-full bg-yellow-500 animate-pulse";
+            
+            connection = peer.connect('shareflow-' + targetCode);
+            setupConnectionHandlers();
+        });
+
+        document.getElementById('peer-code-input').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') document.getElementById('connect-btn').click();
+        });
+
+        // Disconnect Button
+        document.getElementById('disconnect-btn').addEventListener('click', () => {
+            if (connection) {
+                connection.close();
+            }
+            resetUI();
+        });
+
+        // Send File Button
+        document.getElementById('send-file-btn').addEventListener('click', () => {
+            fileInput.click();
+        });
+
+        fileInput.addEventListener('change', async (e) => {
+            const files = e.target.files;
+            if (files.length === 0 || !connection) return;
+
+            for (let file of files) {
+                showToast("Sending File", file.name + ` (${(file.size / 1024 / 1024).toFixed(2)} MB)`);
+                animateTransfer();
+                
+                // Read and send as Blob (PeerJS handles this nicely)
+                connection.send({
+                    type: 'file',
+                    file: file,
+                    filename: file.name,
+                    filetype: file.type
+                });
+            }
+            fileInput.value = ''; // Reset
+        });
+
+        // --- Connection Handlers ---
+        function setupConnectionHandlers() {
+            connection.on('open', () => {
+                switchToConnectedUI();
+                showToast("Connected!", "You are now securely linked.", "success");
+            });
+
+            connection.on('data', (data) => {
+                if (data.type === 'file') {
+                    animateTransfer();
+                    receiveFile(data.file, data.filename, data.filetype);
+                }
+            });
+
+            connection.on('close', () => {
+                showToast("Disconnected", "The peer left the session.");
+                resetUI();
+            });
+        }
+
+        function receiveFile(blob, filename, filetype) {
+            showToast("File Received", filename, "success");
+            
+            // Create download link
+            const url = URL.createObjectURL(new Blob([blob], { type: filetype }));
+            const a = document.createElement('a');
+            a.style.display = 'none';
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            
+            // Cleanup
+            setTimeout(() => {
+                document.body.removeChild(a);
+                window.URL.revokeObjectURL(url);
+            }, 1000);
+        }
+
+        // --- View Transitions ---
+        function switchToConnectedUI() {
+            headerStatus.innerText = "Connected";
+            headerStatus.previousElementSibling.className = "w-2 h-2 rounded-full bg-blue-500";
+            
+            setupCard.style.opacity = '0';
+            setupCard.style.transform = 'scale(0.95)';
+            setTimeout(() => {
+                setupCard.classList.add('hidden');
+                connectedUI.classList.remove('hidden');
+                connectedUI.classList.add('flex');
+                
+                // Force reflow
+                void connectedUI.offsetWidth;
+                
+                connectedUI.style.opacity = '1';
+                connectedUI.style.transform = 'scale(1)';
+            }, 300);
+        }
+
+        function resetUI() {
+            connection = null;
+            headerStatus.innerText = "Ready to connect";
+            headerStatus.previousElementSibling.className = "w-2 h-2 rounded-full bg-green-500";
+            document.getElementById('peer-code-input').value = '';
+
+            connectedUI.style.opacity = '0';
+            connectedUI.style.transform = 'scale(0.95)';
+            setTimeout(() => {
+                connectedUI.classList.add('hidden');
+                connectedUI.classList.remove('flex');
+                setupCard.classList.remove('hidden');
+                
+                void setupCard.offsetWidth;
+                
+                setupCard.style.opacity = '1';
+                setupCard.style.transform = 'scale(1)';
+            }, 300);
+        }
+
+        function animateTransfer() {
+            particle.classList.remove('hidden');
+            // Simple animation class toggle for visual feedback
+            particle.classList.add('animate-[ping_1s_ease-in-out_infinite]');
+            setTimeout(() => {
+                particle.classList.add('hidden');
+                particle.classList.remove('animate-[ping_1s_ease-in-out_infinite]');
+            }, 2000);
+        }
+
+    </script>
+</body>
+</html>
